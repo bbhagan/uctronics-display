@@ -28,7 +28,15 @@ curl -fsSL https://raw.githubusercontent.com/bbhagan/uctronics-display/main/inst
 
 - **Disk readout:** upstream only reads `/dev/sda`, so a Pi that boots from NVMe or an SD card shows 0 GB. This installer shows the root filesystem instead.
 - **Restarts on failure:** the display program exits if I2C isn't ready yet, so the service restarts it.
-- **Old software:** it removes `U6143_ssd1306`, which an earlier version of this repo installed. That program drives a different, monochrome display and leaves this LCD blank.
+- **Old software:** it finds and removes any install of `U6143_ssd1306`, which an earlier version of this repo installed. That program drives a different, monochrome display and leaves this LCD blank. The installer looks for:
+  - a running `display` process
+  - `/usr/local/bin/U6143_ssd1306`
+  - systemd units that run it
+  - UCTRONICS' startup block in `/etc/rc.local`, and the `./display &` lines from its README (`rc.local` is backed up to `/etc/rc.local.bak-uctronics` first)
+  - `@reboot` cron lines
+  - git clones of `U6143_ssd1306` or the old `uctronics-display` in `/root` or `/home/*`
+
+  It deletes a folder only if it's a git clone of one of those two repos. It also stops any copy of SKU_RM0004's `display` that you started by hand, because two programs drawing on the same screen garble it.
 
 ## Managing it
 

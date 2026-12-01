@@ -106,12 +106,74 @@ echo i2c-dev > /etc/modules-load.d/uctronics-display.conf
 modprobe i2c-dev 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
-log "Installing uctronics-display.service"
-if [ -e /usr/local/bin/U6143_ssd1306 ]; then
-  echo "    removing the old U6143_ssd1306 program (it drives a different, monochrome display)"
-  systemctl stop uctronics-display 2>/dev/null || true
-  rm -rf /usr/local/bin/U6143_ssd1306
+log "Looking for an old U6143_ssd1306 install (it drives a different, monochrome display)"
+# It got there through an earlier version of this repo (a clone in the current directory, a
+# copy in /usr/local/bin, uctronics-display.service) or UCTRONICS' own scripts and README
+# (a clone in a home directory, a systemd unit, an /etc/rc.local block, or a cron @reboot).
+found=0
+removed() { found=1; echo "    removed $*"; }
+
+systemctl stop uctronics-display 2>/dev/null || true
+for unit in /etc/systemd/system/*.service; do
+  [ -f "$unit" ] && [ "$unit" != "$SERVICE" ] || continue
+  if grep -q 'U6143_ssd1306' "$unit"; then
+    systemctl disable --now "$(basename "$unit")" >/dev/null 2>&1 || true
+    rm -f "$unit"
+    removed "systemd unit $unit"
+  fi
+done
+
+if [ -f /etc/rc.local ] && grep -qE 'UCTRONICS C Display|U6143_ssd1306|^[[:space:]]*(sudo[[:space:]]+)?\./display[[:space:]]*&' /etc/rc.local; then
+  cp -a /etc/rc.local /etc/rc.local.bak-uctronics
+  sed -i -E \
+    -e '/^# --- Start UCTRONICS C Display ---/,/^# --- End UCTRONICS C Display ---/d' \
+    -e '/U6143_ssd1306/d' \
+    -e '/^[[:space:]]*(sudo[[:space:]]+)?\.\/display[[:space:]]*&[[:space:]]*$/d' \
+    /etc/rc.local
+  removed "the display lines in /etc/rc.local (backup: /etc/rc.local.bak-uctronics)"
 fi
+
+if command -v crontab >/dev/null; then
+  while IFS=: read -r user _; do
+    tab=$(crontab -l -u "$user" 2>/dev/null || true)
+    if [[ "$tab" == *U6143_ssd1306* ]]; then
+      # grep -v exits 1 when no lines are left; that still means "write an empty crontab".
+      { printf '%s\n' "$tab" | grep -v 'U6143_ssd1306' || true; } | crontab -u "$user" -
+      removed "the U6143_ssd1306 line(s) in $user's crontab"
+    fi
+  done < /etc/passwd
+fi
+
+# Running copies, matched by the program's path so nothing else called "display" is touched.
+# Also stops a hand-started SKU_RM0004 display outside $SRC_DIR: two programs drawing on one
+# screen garble it.
+for pid in $(pgrep -x display || true); do
+  exe=$(readlink "/proc/$pid/exe" 2>/dev/null || true)
+  case "$exe" in
+    *U6143_ssd1306*|*SKU_RM0004/display)
+      [ "$exe" = "$SRC_DIR/display" ] && continue
+      kill "$pid" 2>/dev/null && removed "running process $pid ($exe)" ;;
+  esac
+done
+
+if [ -e /usr/local/bin/U6143_ssd1306 ]; then
+  rm -rf /usr/local/bin/U6143_ssd1306
+  removed "/usr/local/bin/U6143_ssd1306"
+fi
+# Source clones: only git checkouts of the old repos, so no other folder is ever deleted.
+for dir in /root/U6143_ssd1306 /home/*/U6143_ssd1306 /root/uctronics-display /home/*/uctronics-display; do
+  [ -d "$dir/.git" ] || continue
+  origin=$(git -C "$dir" config --get remote.origin.url 2>/dev/null || true)
+  case "$origin" in
+    *UCTRONICS/U6143_ssd1306*|*bbhagan/uctronics-display*)
+      rm -rf "$dir"
+      removed "old clone $dir" ;;
+  esac
+done
+[ "$found" -eq 1 ] || echo "    none found"
+
+# ---------------------------------------------------------------------------
+log "Installing uctronics-display.service"
 cat > "$SERVICE" <<EOF
 [Unit]
 Description=UCTRONICS rack LCD display
